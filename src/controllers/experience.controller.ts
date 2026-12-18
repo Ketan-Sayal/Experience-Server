@@ -760,16 +760,56 @@ const getExperienceReviews = asyncHandler(async (req: Request, res: Response) =>
     throw new ApiError(400, "Invalid experience ID");
   }
 
-  const [experience, reviews] = await Promise.all([
+  const ratingParam = Number(req.query.rating);
+  const verifiedOnly = String(req.query.verifiedOnly || "").toLowerCase() === "true";
+  const withCommentsOnly = String(req.query.withCommentsOnly || "").toLowerCase() === "true";
+  const search = String(req.query.search || "").trim().slice(0, 100);
+  const sort = String(req.query.sort || "newest").toLowerCase();
+
+  const filter: Record<string, unknown> = { experience: id };
+  if (!Number.isNaN(ratingParam) && ratingParam >= 1 && ratingParam <= 5) {
+    filter.rating = Math.round(ratingParam);
+  }
+  if (verifiedOnly) {
+    filter.verifiedBooking = true;
+  }
+  if (withCommentsOnly) {
+    filter.comment = { $regex: /\S/ };
+  }
+  if (search) {
+    filter.comment = { $regex: escapeRegex(search), $options: "i" };
+  }
+
+  let sortOption: Record<string, 1 | -1> = { createdAt: -1 };
+  if (sort === "oldest") {
+    sortOption = { createdAt: 1 };
+  } else if (sort === "highest") {
+    sortOption = { rating: -1, createdAt: -1 };
+  } else if (sort === "lowest") {
+    sortOption = { rating: 1, createdAt: -1 };
+  }
+
+  const [experience, reviews, allMeta] = await Promise.all([
     Experience.findById(id).select("averageRating reviewCount"),
-    Review.find({ experience: id })
+    Review.find(filter)
       .populate("user", "username")
-      .sort({ createdAt: -1 })
-      .limit(50),
+      .sort(sortOption)
+      .limit(100),
+    Review.find({ experience: id }).select("rating comment verifiedBooking").lean(),
   ]);
 
   if (!experience) {
     throw new ApiError(404, "Experience not found");
+  }
+
+  const ratingCounts: Record<number, number> = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+  let verifiedCount = 0;
+  let withCommentsCount = 0;
+  for (const r of allMeta) {
+    const bucket = Math.min(5, Math.max(1, Math.round(Number(r.rating) || 5)));
+    ratingCounts[bucket] = (ratingCounts[bucket] || 0) + 1;
+    if (r.verifiedBooking) verifiedCount += 1;
+    if (typeof r.comment === "string" && r.comment.trim().length > 0) withCommentsCount += 1;
   }
 
   return res.status(200).json(
@@ -779,6 +819,9 @@ const getExperienceReviews = asyncHandler(async (req: Request, res: Response) =>
         reviews,
         averageRating: experience.averageRating || 0,
         reviewCount: experience.reviewCount || 0,
+        ratingCounts,
+        verifiedCount,
+        withCommentsCount,
       },
       "Reviews fetched successfully"
     )
