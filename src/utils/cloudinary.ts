@@ -3,44 +3,46 @@ import { config } from "../config/index.js";
 import fs from "fs";
 
 cloudinary.config({
-    api_key: config.cloudinaryApiKey,
-    api_secret: config.cloudinarySecret,
-    cloud_name: config.cloudinaryCloudName,
-    secure:true,
+  api_key: config.cloudinaryApiKey,
+  api_secret: config.cloudinarySecret,
+  cloud_name: config.cloudinaryCloudName,
+  secure: true,
 });
 
-////////////////////////////
-// Uploads an image file //
-//////////////////////////
-export const upload = async (imagePath:string) => {
-    
-    if(!imagePath) return null;
-    
-    try {
-      // Upload the image
-      const result = await cloudinary.uploader.upload(imagePath, {
-        resource_type:"auto"
-      });
-      //console.log(result);
-      fs.unlinkSync(imagePath);
-      return {publicId: result.public_id, url:result.secure_url};
-    } catch (error) {
-      console.error(error);
-      fs.unlinkSync(imagePath);
-      return null;
-    }
-};
-
-export const destroy = async(publicId:string)=>{
+export function cleanupTempFile(filePath?: string | null): void {
+  if (!filePath) return;
   try {
-    const res = await cloudinary.uploader.destroy(publicId);
-    if(res?.result==="ok"){
-      return true;
-    }else{
-      return false;
+    if (fs.existsSync(filePath)) {
+      fs.unlinkSync(filePath);
     }
-  } catch (error) {
-    console.log(error);
-    return false;
+  } catch (err) {
+    console.warn("Failed to remove temp file:", err);
   }
 }
+
+export const upload = async (imagePath: string) => {
+  if (!imagePath) return null;
+
+  try {
+    const result = await cloudinary.uploader.upload(imagePath, {
+      resource_type: "auto",
+    });
+    cleanupTempFile(imagePath);
+    return { publicId: result.public_id, url: result.secure_url };
+  } catch (error) {
+    console.error("Cloudinary upload error:", error);
+    cleanupTempFile(imagePath);
+    return null;
+  }
+};
+
+export const destroy = async (publicId: string) => {
+  if (!publicId) return false;
+  try {
+    const res = await cloudinary.uploader.destroy(publicId);
+    return res?.result === "ok" || res?.result === "not found";
+  } catch (error) {
+    console.error("Cloudinary destroy error:", error);
+    return false;
+  }
+};
